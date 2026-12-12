@@ -1,0 +1,527 @@
+% =====================================================================
+%  Informe del Proyecto Final - Física
+%  Transiciones de fase y atascos fantasma (autómata de Nagel-Schreckenberg)
+%
+%  * Los resultados de las tablas, del resumen y de la discusión se definen
+%    UNA SOLA VEZ en el bloque "RESULTADOS" (comandos \v...). Si algún número
+%    de tu notebook es distinto, cámbialo allí y se actualiza en todo el documento.
+%  * Las figuras van en una carpeta "figuras/" junto a este archivo.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\decimalpoint                      % punto decimal (coincide con las salidas de Python)
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figuras/}}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\parskip}{0.4em}
+
+% ---------------------------------------------------------------------
+% Marca de los valores obtenidos de la simulación (en negro)
+\newcommand{\R}[1]{#1}
+
+% ====================== RESULTADOS (editar solo aquí) =================
+% Límite determinista (p = 0)
+\newcommand{\vErrMax}{\R{del orden de $10^{-16}$}}
+\newcommand{\vRhoMaxCero}{\R{0.18}}
+% Densidad crítica a partir del máximo de J
+\newcommand{\vRcJa}{\R{0.150}}   % p = 0.1
+\newcommand{\vRcJb}{\R{0.110}}   % p = 0.3
+\newcommand{\vRcJc}{\R{0.080}}   % p = 0.5
+% Densidad crítica a partir del pico de Var(J)
+\newcommand{\vRcVa}{\R{0.160}}
+\newcommand{\vRcVb}{\R{0.110}}
+\newcommand{\vRcVc}{\R{0.130}}
+% Flujo máximo (vehículos/paso)
+\newcommand{\vJa}{\R{0.667}}
+\newcommand{\vJb}{\R{0.467}}
+\newcommand{\vJc}{\R{0.333}}
+% Pérdida de capacidad (%)
+\newcommand{\vPa}{\R{19.9}}
+\newcommand{\vPb}{\R{44.0}}
+\newcommand{\vPc}{\R{60.1}}
+% Pruebas de verificación
+\newcommand{\vPruebas}{\R{11 de 11}}
+% ======================================================================
+
+\title{\textbf{Transiciones de fase y atascos fantasma en el flujo vehicular:\\
+simulación con el autómata celular de Nagel-Schreckenberg}}
+\author{Miguel Dair Cuero Palomeque (202421947)\\[0.3em]
+Curso de Física -- Proyecto final}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Se estudia la transición entre flujo libre y flujo congestionado en una vía
+circular unidimensional mediante el autómata celular estocástico de
+Nagel-Schreckenberg, con el núcleo numérico escrito en Fortran y acoplado a
+Python con F2PY. El código se valida frente al límite determinista, cuyo flujo
+analítico reproduce con un error \vErrMax, y supera \vPruebas{} pruebas de
+verificación. Se calculan los diagramas fundamentales para cuatro
+probabilidades de frenado aleatorio, la densidad crítica a partir del máximo
+del flujo y del pico de su varianza, y diagramas espacio-tiempo que muestran
+atascos fantasma que se propagan hacia atrás. El ruido estocástico reduce el
+flujo máximo de 0.833 a valores entre \vJc{} y \vJa{} vehículos por paso y
+desplaza la densidad crítica hacia valores menores que la del caso
+determinista.
+\end{abstract}
+
+% ---------------------------------------------------------------------
+\section{Introducción y motivación}
+% (Sin figuras ni ecuaciones, con referencias.)
+
+El diseño de infraestructura vial y el control del tráfico requieren entender
+cómo las interacciones entre vehículos individuales producen patrones
+colectivos. Un caso notable es el atasco fantasma: un embotellamiento que
+aparece sin una causa externa evidente, como un accidente, una obra o un
+semáforo. Su origen no puede explicarse con la cinemática de un solo vehículo,
+porque surge de la interacción de muchos conductores. Experimentos con
+vehículos en una pista circular han mostrado que, a partir de cierta densidad,
+se forman atascos espontáneos incluso cuando todos los conductores intentan
+mantener una velocidad uniforme~\cite{sugiyama2008}.
+
+Desde la física de sistemas complejos, el tráfico se describe como un sistema
+de partículas que se mueven en una dimensión, impulsadas (cada una consume
+energía para avanzar) y alejadas del equilibrio termodinámico. En este marco,
+el flujo libre se comporta como una fase gaseosa y el flujo congestionado como
+una fase condensada, y entre ambas existe una densidad crítica que separa los
+dos regímenes~\cite{chowdhury2000,schadschneider2000}. Cerca de esa densidad
+el sistema es muy sensible: pequeñas perturbaciones pueden amplificarse hasta
+formar ondas de choque que viajan en sentido contrario al del tráfico.
+
+Uno de los modelos más sencillos que reproduce este comportamiento es el
+autómata celular propuesto por Nagel y Schreckenberg~\cite{nagel1992}, en el
+que el espacio, el tiempo y la velocidad son discretos y la dinámica combina
+cuatro reglas: aceleración, frenado de seguridad, un frenado aleatorio que
+representa la imperfección humana y el movimiento. Su sencillez permite
+simulaciones muy eficientes y análisis analíticos en casos límite, en
+particular cuando se elimina la aleatoriedad~\cite{schadschneider1993}. Este
+modelo y sus variantes se han revisado ampliamente en la
+literatura~\cite{maerivoet2005}.
+
+El objetivo de este trabajo es estudiar la transición de fase entre flujo
+libre y flujo congestionado en este modelo. Se calcula numéricamente la
+densidad crítica, se compara el comportamiento estocástico con el límite
+determinista conocido y se cuantifica cuánta capacidad de la vía se pierde por
+el comportamiento humano aleatorio. El informe describe primero el método
+computacional, presenta después los resultados y los discute para responder la
+pregunta central: en qué densidad crítica ocurre la transición y cómo el
+diagrama fundamental muestra que el comportamiento estocástico destruye la
+capacidad teórica máxima de la vía.
+
+% ---------------------------------------------------------------------
+\section{Método computacional}
+
+\subsection{Modelo de Nagel-Schreckenberg}
+
+Se considera una red unidimensional de $L$ celdas con condiciones de frontera
+periódicas (una vía circular). Cada celda está vacía u ocupada por, como
+máximo, un vehículo $i=1,\dots,N$, numerados en el orden en que aparecen a lo
+largo de la vía. El estado del vehículo $i$ en el instante $t$ es su posición
+$x_i(t)$ y su velocidad entera $v_i(t)\in\{0,1,\dots,v_{\max}\}$. El vehículo
+que va delante de $i$ es el $i+1$ y, por la frontera periódica, el que va
+delante del último es el primero. La diferencia de posiciones con el vehículo
+de adelante es
+\begin{equation}
+  \delta x_i = \left(x_{i+1}-x_i\right) \bmod L ,
+  \label{eq:dx}
+\end{equation}
+de modo que el hueco real, es decir, el número de celdas vacías entre ambos, es
+$\delta x_i-1$.
+
+En cada paso discreto ($\Delta t=1$) todos los vehículos aplican en orden las
+cuatro reglas siguientes:
+\begin{align}
+  &\text{R1 (aceleración):} && v_i \leftarrow \min\left(v_i+1,\; v_{\max}\right), \label{eq:r1}\\
+  &\text{R2 (frenado de seguridad):} && v_i \leftarrow \min\left(v_i,\; \delta x_i-1\right), \label{eq:r2}\\
+  &\text{R3 (factor humano):} && v_i \leftarrow \max\left(v_i-\delta v_i,\; 0\right), \label{eq:r3}\\
+  &\text{R4 (movimiento):} && x_i(t+1) = \left[x_i(t)+v_i\right] \bmod L, \label{eq:r4}
+\end{align}
+donde $\delta v_i$ es una variable aleatoria que vale 1 con probabilidad $p$ y 0
+con probabilidad $1-p$. La regla R2 usa el mínimo, de modo que ningún vehículo
+avanza más celdas que las libres delante de él y no ocurren colisiones. La
+regla R3 usa el máximo con cero para evitar velocidades negativas cuando
+$v_i=0$; este error no es detectable con una prueba de colisiones y por eso se
+verifica de forma explícita (sección~\ref{sec:verif}). El ruido de R3 es el
+ingrediente que rompe el equilibrio determinista y origina los atascos
+fantasma.
+
+\subsection{Medidas macroscópicas y límite determinista}
+
+La densidad global es $\rho=N/L$. El flujo instantáneo es
+$J(t)=\rho\,\bar v(t)$, con $\bar v(t)=N^{-1}\sum_i v_i(t)$, y el flujo medio y
+su varianza se calculan en el estado estacionario sobre $T$ pasos:
+\begin{equation}
+  J=\langle\rho\,v\rangle=\frac{1}{T}\sum_{t}J(t),\qquad
+  \mathrm{Var}(J)=\langle J^2\rangle-\langle J\rangle^2 .
+  \label{eq:J}
+\end{equation}
+Para $p=0$ el modelo tiene solución analítica exacta~\cite{schadschneider1993}:
+\begin{equation}
+  J(\rho)=
+  \begin{cases}
+    \rho\,v_{\max}, & \rho\le\rho_c \quad\text{(flujo libre)},\\
+    1-\rho, & \rho>\rho_c \quad\text{(congestionado)},
+  \end{cases}
+  \qquad
+  \rho_c=\frac{1}{v_{\max}+1}.
+  \label{eq:teoria}
+\end{equation}
+El máximo del flujo, $J_{\mathrm{cap}}=v_{\max}/(v_{\max}+1)$, es la capacidad
+teórica de la vía. Para cuantificar el efecto del ruido se define la pérdida
+relativa de capacidad
+\begin{equation}
+  \Delta_p = 1-\frac{J_{\max}(p)}{J_{\mathrm{cap}}} .
+  \label{eq:perdida}
+\end{equation}
+
+\subsection{Algoritmo e implementación}
+
+El algoritmo, ejecutado para cada simulación, es el siguiente.
+\begin{enumerate}
+  \item \textbf{Inicialización.} Se fija $N=\mathrm{round}(\rho L)$ y se eligen
+  $N$ celdas distintas con distribución uniforme; las velocidades iniciales son
+  enteros uniformes en $[0,v_{\max}]$. La densidad efectiva es $N/L$.
+  \item \textbf{Actualización paralela.} En cada paso se calculan todos los
+  $\delta x_i$ con las posiciones del instante $t$ y luego se aplican R1--R4 a
+  cada vehículo. Como cada vehículo solo usa su propia velocidad y su hueco
+  calculado de antemano, ningún vehículo emplea información ya actualizada de
+  otro.
+  \item \textbf{Transitorio.} Se descartan los primeros $T_{\mathrm{trans}}$
+  pasos para medir solo en el estado estacionario.
+  \item \textbf{Medición.} Durante $T_{\mathrm{meas}}$ pasos se acumulan $J(t)$
+  y $J(t)^2$, de donde salen $J$ y $\mathrm{Var}(J)$ (ecuación~\ref{eq:J}).
+  Los resultados de cada punto $(\rho,p)$ se promedian sobre réplicas con
+  semillas distintas.
+\end{enumerate}
+
+El núcleo numérico (reglas, medición de $J$ y $\mathrm{Var}(J)$ y verificaciones
+internas) es propio y está escrito en Fortran~90, en un módulo con las rutinas
+\texttt{set\_seed}, \texttt{step} y \texttt{run}. Se compila con
+F2PY~\cite{peterson2009} y se llama desde Python, que se usa para generar
+condiciones iniciales, organizar los barridos y graficar con
+NumPy~\cite{harris2020} y Matplotlib~\cite{hunter2007}. Los números
+pseudoaleatorios provienen del generador intrínseco de Fortran con semilla
+fija, lo que hace los resultados reproducibles. El esquema de simulación tipo
+Monte Carlo (transitorio, medición en el estado estacionario y promedio sobre
+réplicas) sigue las prácticas descritas en~\cite{landau2015}.
+
+\subsection{Parámetros de los cálculos}
+
+Todas las magnitudes son adimensionales: posiciones en celdas, tiempo en pasos
+de simulación, densidad en vehículos por celda y flujo en vehículos por paso.
+Si se adopta la calibración habitual del modelo, con celdas de 7.5\,m y pasos de
+1\,s, $v_{\max}=5$ corresponde a 135\,km/h. La tabla~\ref{tab:param} resume los
+parámetros usados en cada cálculo.
+
+\begin{table}[htbp]
+\centering
+\caption{Parámetros de los cálculos. $\rho$ en vehículos/celda; tiempos en pasos.}
+\label{tab:param}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Cálculo & $L$ (celdas) & $p$ & $T_{\mathrm{trans}}$ & $T_{\mathrm{meas}}$ & Réplicas\\
+\midrule
+Límite $p=0$ (fig.~\ref{fig:p0}) & 1000 & 0 & 5000 & 500 & 1\\
+Barrido en $p$ (figs.~\ref{fig:fund},\ref{fig:var}) & 1000 & 0, 0.1, 0.3, 0.5 & 1000 & 2000 & 3\\
+Convergencia (fig.~\ref{fig:conv}) & 100--3200 & 0.3 & 1000 & 2000 & 5\\
+Espacio-tiempo (fig.~\ref{fig:st}) & 300 & 0, 0.3 & 1000 & 250 (mostrados) & 1\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+En todos los casos $v_{\max}=5$, lo que da $\rho_c=1/6\approx0.167$ y
+$J_{\mathrm{cap}}\approx0.833$ vehículos/paso en el límite determinista. El barrido
+en densidad usa 49 valores entre 0.02 y 0.98, más una malla más fina de 31
+valores entre 0.05 y 0.35, donde ocurre la transición (71 densidades distintas
+en total). Para el diagrama espacio-tiempo se usa $\rho=0.15$, inferior a
+$\rho_c(p=0)$.
+
+% ---------------------------------------------------------------------
+\section{Resultados}
+
+\subsection{Límite determinista}
+
+La figura~\ref{fig:p0} compara la simulación con $p=0$ y la solución analítica
+(ecuación~\ref{eq:teoria}). Las dos ramas, flujo libre creciente y rama
+congestionada decreciente, se reproducen con un error máximo
+$\max|J_{\mathrm{num}}-J_{\mathrm{teo}}|$ \vErrMax, es decir, hasta la
+precisión de la máquina. El máximo numérico cae en $\rho=$ \vRhoMaxCero{}, la
+densidad de la malla más cercana a $\rho_c=1/6$ (la malla de este cálculo tiene
+paso 0.02).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\linewidth]{Diagrama fundamental.png}
+\caption{Diagrama fundamental del caso determinista ($p=0$, $v_{\max}=5$,
+$L=1000$): simulación (puntos) y teoría (línea). La línea discontinua marca
+$\rho_c=1/6$.}
+\label{fig:p0}
+\end{figure}
+
+\subsection{Diagrama fundamental con ruido}
+
+La figura~\ref{fig:fund} muestra $J(\rho)$ para $p=0$, 0.1, 0.3 y 0.5. Al
+aumentar $p$, el máximo del flujo disminuye y se desplaza hacia densidades
+menores. La tabla~\ref{tab:rhoc} reúne la densidad crítica estimada de dos
+formas (máximo de $J$ y pico de $\mathrm{Var}(J)$) y la pérdida de capacidad
+definida en la ecuación~\ref{eq:perdida}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\linewidth]{distintos p.png}
+\caption{Diagrama fundamental para distintas probabilidades de frenado
+aleatorio $p$ ($v_{\max}=5$, $L=1000$, promedio de 3 réplicas). La línea
+punteada horizontal es la capacidad teórica $J_{\mathrm{cap}}=5/6$.}
+\label{fig:fund}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Densidad crítica y pérdida de capacidad. $\rho_c$ en vehículos/celda y
+$J_{\max}$ en vehículos/paso. La fila $p=0$ es el valor teórico.}
+\label{tab:rhoc}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$p$ & $\rho_c$ (máx.\ de $J$) & $\rho_c$ (pico de $\mathrm{Var}(J)$) & $J_{\max}$ & $\Delta_p$ (\%)\\
+\midrule
+0   & 0.167 & --- & 0.833 & 0\\
+0.1 & \vRcJa & \vRcVa & \vJa & \vPa\\
+0.3 & \vRcJb & \vRcVb & \vJb & \vPb\\
+0.5 & \vRcJc & \vRcVc & \vJc & \vPc\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Fluctuaciones del flujo}
+
+La figura~\ref{fig:var} muestra la varianza del flujo en función de la
+densidad. Para cada $p>0$ presenta un máximo, de orden \R{$10^{-4}$} (vehículos/paso)$^2$,
+en $\rho=$ \vRcVa{}, \vRcVb{} y \vRcVc{} para $p=0.1$, 0.3 y 0.5,
+respectivamente, cercano a la densidad donde el flujo es máximo.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\linewidth]{fluctuaciones.png}
+\caption{Varianza del flujo $\mathrm{Var}(J)$ (en (vehículos/paso)$^2$) en
+función de la densidad para $p>0$. El máximo señala la región de transición.}
+\label{fig:var}
+\end{figure}
+
+\subsection{Convergencia de red}
+
+La figura~\ref{fig:conv} presenta el flujo medio para longitudes de vía entre
+100 y 3200 celdas, con $p=0.3$ y tres densidades. Las barras de error son la
+desviación estándar entre 5 réplicas. En todo el rango, el flujo varía menos de
+\R{2\,\%}: con $\rho=0.1$ pasa de \R{0.4636} ($L=100$) a \R{0.4560}
+($L=3200$), con $\rho=0.2$ de \R{0.4418} a \R{0.4358} y con $\rho=0.4$ de
+\R{0.3478} a \R{0.3465}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.78\linewidth]{convergencia de red.png}
+\caption{Convergencia de red: flujo medio $J$ (vehículos/paso) en función de la
+longitud $L$ (celdas) para $p=0.3$. Las barras son la desviación estándar de 5
+réplicas.}
+\label{fig:conv}
+\end{figure}
+
+\subsection{Diagramas espacio-tiempo}
+
+La figura~\ref{fig:st} compara dos simulaciones con la misma densidad
+$\rho=0.15<\rho_c(p=0)$. Sin ruido todos los vehículos circulan a velocidad
+máxima, sin vehículos detenidos. Con $p=0.3$ aparecen bandas de vehículos
+detenidos que se desplazan hacia posiciones menores a medida que avanza el
+tiempo, es decir, en sentido contrario al del tráfico.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{diagrama espacio-tiempo.png}
+\caption{Diagramas espacio-tiempo ($\rho=0.15$, $L=300$): posición $x$ (celdas)
+en el eje horizontal y tiempo $t$ (pasos) hacia abajo. Azul: vehículos en
+movimiento; rojo: vehículos detenidos ($v=0$). Izquierda: $p=0$. Derecha:
+$p=0.3$.}
+\label{fig:st}
+\end{figure}
+
+% ---------------------------------------------------------------------
+\section{Discusión}
+
+\subsection{Pruebas de verificación}
+\label{sec:verif}
+
+El código incluye una rutina final que ejecuta las pruebas del enunciado e
+imprime PASS o FAIL (tabla~\ref{tab:verif}). Las pruebas de conservación de la
+masa, exclusión y velocidades válidas se aplican paso a paso con
+$p\in\{0,0.1,0.3,0.5,1\}$; el valor $p=1$ obliga a que la regla R3 actúe sobre
+vehículos con $v=0$ y comprueba la corrección del máximo con cero. Tres pasos
+calculados a mano, que incluyen la frontera periódica y el frenado con el
+hueco $\delta x-1$, coinciden con la salida del código. El resultado global es
+\vPruebas{} pruebas PASS.
+
+\begin{table}[htbp]
+\centering
+\caption{Pruebas de verificación del proyecto.}
+\label{tab:verif}
+\begin{tabular}{@{}clc@{}}
+\toprule
+\# & Prueba & Resultado\\
+\midrule
+1  & Librería Fortran compilada y cargada & \R{PASS}\\
+2  & Conservación de la masa ($N$ constante) & \R{PASS}\\
+3  & Exclusión: ninguna celda con dos vehículos & \R{PASS}\\
+4  & Velocidades válidas, $0\le v\le v_{\max}$ & \R{PASS}\\
+5  & Tres pasos calculados a mano & \R{PASS}\\
+6  & Chequeo interno de Fortran en cada paso & \R{PASS}\\
+7  & Límite determinista frente a la teoría (error $<10^{-3}$) & \R{PASS}\\
+8  & Densidad crítica numérica ($p=0$) cerca de $1/(v_{\max}+1)$ & \R{PASS}\\
+9  & $J_{\max}<J_{\mathrm{cap}}$ y decreciente en $p$ & \R{PASS}\\
+10 & Pico interior de $\mathrm{Var}(J)$ para cada $p>0$ & \R{PASS}\\
+11 & Atascos fantasma con ruido y no sin él (mismo $\rho$) & \R{PASS}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Convergencia}
+
+En la figura~\ref{fig:conv} el flujo medio cambia poco con $L$: los efectos de
+tamaño finito son pequeños en el rango estudiado. Con $\rho=0.2$ y $0.4$ el
+flujo se estabiliza desde $L\approx\R{400}$--\R{800} dentro de la desviación
+estándar entre réplicas (a lo sumo \R{0.005}). Con $\rho=0.1$ persiste una deriva
+lenta, de aproximadamente \R{1\,\%} entre $L=800$ y $L=3200$, que se atribuye a que
+en vías cortas hay pocos vehículos (solo 10 con $L=100$) y los atascos no se
+desarrollan por completo. Las barras de error no disminuyen de forma monótona
+con $L$, probablemente porque con un número fijo de pasos de medición, una vía
+más larga contiene atascos que se forman y se disuelven más lentamente. Entre
+$L=800$ y $L=1600$ el flujo con $\rho=0.1$ difiere en \R{0.0015}, comparable a su
+incertidumbre (\R{0.0017}--\R{0.0022}); por eso se adoptó $L=1000$ como
+longitud de trabajo, que equilibra precisión y costo de cálculo.
+
+\subsection{Comparación con lo esperado}
+
+Con $p=0$ el código reproduce la solución analítica, incluida la densidad
+crítica $\rho_c=1/(v_{\max}+1)$, lo que valida el núcleo numérico antes de
+interpretar el caso estocástico, que no tiene solución exacta. Con $p>0$ los
+resultados concuerdan cualitativamente con la literatura del
+modelo~\cite{nagel1992,schadschneider2000,maerivoet2005}: el flujo máximo
+disminuye al aumentar $p$, el máximo se desplaza hacia densidades menores y
+aparecen atascos espontáneos a densidades inferiores a $\rho_c$ del caso
+determinista. La varianza del flujo presenta un pico cerca de la transición,
+consistente con el aumento de las fluctuaciones en la vecindad de un punto
+crítico. Las dos estimaciones de la densidad crítica (máximo de $J$ y pico de
+$\mathrm{Var}(J)$) coinciden para $p=0.1$ y $p=0.3$ dentro de \R{0.01}, pero para
+$p=0.5$ difieren más (\vRcJc{} frente a \vRcVc{}), porque el máximo de $J$ es
+muy ancho y la varianza es una medida más ruidosa; por eso conviene reportar
+ambas estimaciones. En un sistema finito, además, el pico de la varianza no
+basta para distinguir una transición de fase estricta de un cruce suave entre
+regímenes; esa distinción exigiría un análisis de escalamiento con el tamaño
+$L$ que excede el alcance de este trabajo.
+
+\subsection{Respuesta a la pregunta central}
+
+La transición de flujo libre a tráfico congestionado ocurre en
+$\rho_c=1/6\approx0.167$ en el límite determinista, valor que el código
+reproduce. Con ruido humano, la densidad crítica se desplaza a
+$\rho_c\approx$ \vRcJa{}, \vRcJb{} y \vRcJc{} para $p=0.1$, 0.3 y 0.5,
+respectivamente. El diagrama fundamental muestra que el flujo máximo cae de
+0.833 a \vJa{}, \vJb{} y \vJc{} vehículos por paso, pérdidas de capacidad de
+\vPa{}\,\%, \vPb{}\,\% y \vPc{}\,\%. El mecanismo es el siguiente: un frenado
+aleatorio de un vehículo obliga al que le sigue a frenar, y si la densidad es
+suficiente esa perturbación se amplifica y se propaga hacia atrás como un
+atasco fantasma (figura~\ref{fig:st}). Por eso la autopista deja de alcanzar su
+capacidad teórica aunque ningún vehículo viole el límite de velocidad ni exista
+obstáculo alguno.
+
+% ---------------------------------------------------------------------
+\section{Conclusión}
+
+El código desarrollado reproduce el límite determinista del modelo y supera
+todas las pruebas de verificación. Con frenado aleatorio, la densidad crítica
+se desplaza hacia valores menores y el flujo máximo cae de 0.833 a
+\vJc{}--\vJa{} vehículos por paso, lo que muestra que el comportamiento humano
+estocástico destruye parte de la capacidad teórica de la vía. Los diagramas
+espacio-tiempo confirman que los atascos fantasma se forman sin causa externa y
+se propagan en sentido contrario al tráfico. La varianza del flujo alcanza un
+máximo cerca de la transición, aunque determinar el carácter estricto de esta
+requeriría estudiar el escalamiento con el tamaño del sistema.
+
+% ---------------------------------------------------------------------
+\section{Uso de herramientas de IA}
+
+Se utilizó el asistente de inteligencia artificial Claude (Anthropic) como
+apoyo en las siguientes tareas: explicar los conceptos del modelo y del
+formalismo; proponer la estructura del código y del cuaderno de Colab; escribir
+una primera versión del núcleo en Fortran, de la interfaz con F2PY y de las
+rutinas de verificación; depurar errores de compilación con F2PY; y proponer la
+estructura y una primera redacción de este informe. El autor revisó, ejecutó y
+validó el código y los resultados, y verificó la coherencia del texto con los
+datos obtenidos.
+
+% ---------------------------------------------------------------------
+\begin{thebibliography}{99}
+
+\bibitem{nagel1992}
+K.~Nagel and M.~Schreckenberg,
+A cellular automaton model for freeway traffic,
+\textit{Journal de Physique I} \textbf{2}(12), 2221--2229 (1992).
+
+\bibitem{schadschneider1993}
+A.~Schadschneider and M.~Schreckenberg,
+Cellular automaton models and traffic flow,
+\textit{J. Phys. A: Math. Gen.} \textbf{26}, L679 (1993).
+
+\bibitem{schadschneider2000}
+A.~Schadschneider,
+Statistical mechanics of traffic flow,
+\textit{Physica A} \textbf{285}(1--2), 101--120 (2000).
+
+\bibitem{chowdhury2000}
+D.~Chowdhury, L.~Santen and A.~Schadschneider,
+Statistical physics of vehicular traffic and some related systems,
+\textit{Physics Reports} \textbf{329}, 199--329 (2000).
+
+\bibitem{maerivoet2005}
+S.~Maerivoet and B.~De~Moor,
+Cellular automata models of road traffic,
+\textit{Physics Reports} \textbf{419}, 1--64 (2005).
+
+\bibitem{sugiyama2008}
+Y.~Sugiyama \textit{et al.},
+Traffic jams without bottlenecks---experimental evidence for the physical
+mechanism of the formation of a jam,
+\textit{New Journal of Physics} \textbf{10}, 033001 (2008).
+
+\bibitem{peterson2009}
+P.~Peterson,
+F2PY: a tool for connecting Fortran and Python programs,
+\textit{Int. J. Computational Science and Engineering} \textbf{4}(4), 296--305 (2009).
+
+\bibitem{harris2020}
+C.~R. Harris \textit{et al.},
+Array programming with NumPy,
+\textit{Nature} \textbf{585}, 357--362 (2020).
+
+\bibitem{hunter2007}
+J.~D. Hunter,
+Matplotlib: a 2D graphics environment,
+\textit{Computing in Science \& Engineering} \textbf{9}(3), 90--95 (2007).
+
+\bibitem{landau2015}
+R.~H. Landau, M.~J. Páez and C.~C. Bordeianu,
+\textit{Computational Physics: Problem Solving with Python}, 3rd ed.
+(Wiley-VCH, 2015).
+
+\end{thebibliography}
+
+\end{document}
