@@ -17,10 +17,6 @@ Proyecto_Final/
 ├── verify.py              pruebas PASS/FAIL del enunciado
 ├── figuras.py             reproduce TODAS las figuras del informe y la tabla de resultados
 ├── figuras/               figuras generadas por figuras.py (PNG)
-├── notebook/              versión interactiva para Google Colab (opcional)
-└── informe/
-    ├── informe.tex        fuente del informe en LaTeX
-    └── informe.pdf        informe compilado
 ```
 
 ## Requisitos
